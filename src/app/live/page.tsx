@@ -4,6 +4,7 @@
 
 import Artplayer from 'artplayer';
 import Hls from 'hls.js';
+import flvjs from 'flv.js';
 import { Heart, Radio, Tv } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
@@ -20,10 +21,11 @@ import { parseCustomTimeFormat } from '@/lib/time';
 import EpgScrollableRow from '@/components/EpgScrollableRow';
 import PageLayout from '@/components/PageLayout';
 
-// 扩展 HTMLVideoElement 类型以支持 hls 属性
+// 扩展 HTMLVideoElement 类型以支持 hls 和 flv 属性
 declare global {
   interface HTMLVideoElement {
     hls?: any;
+    flv?: any;
   }
 }
 
@@ -845,6 +847,78 @@ function LivePageClient() {
     });
   }
 
+  function flvLoader(video: HTMLVideoElement, url: string) {
+    if (!flvjs) {
+      console.error('FLV.js 未加载');
+      return;
+    }
+
+    // 清理之前的 FLV 实例
+    if (video.flv) {
+      try {
+        video.flv.unload();
+        video.flv.detachMediaElement();
+        video.flv.destroy();
+        video.flv = null;
+      } catch (err) {
+        console.warn('清理 FLV 实例时出错:', err);
+      }
+    }
+
+    const flvPlayer = flvjs.createPlayer({
+      type: 'flv',
+      url: url,
+      isLive: true,
+      hasAudio: true,
+      hasVideo: true,
+      cors: true,
+      withCredentials: false,
+    }, {
+      enableWorker: false,
+      enableStashBuffer: true,
+      stashInitialSize: undefined,
+      isLive: true,
+      lazyLoad: true,
+      lazyLoadMaxDuration: 3 * 60,
+      lazyLoadRecoverDuration: 30,
+      deferLoadAfterSourceOpen: false,
+      autoCleanupSourceBuffer: true,
+      autoCleanupMaxBackwardDuration: 3 * 60,
+      autoCleanupMinBackwardDuration: 2 * 60,
+      statisticsInfoReportInterval: 600,
+      fixAudioTimestampGap: true,
+      accurateSeek: false,
+      seekType: 'range',
+      seekParamStart: 'bstart',
+      seekParamEnd: 'bend',
+      rangeLoadZeroStart: false,
+    });
+
+    flvPlayer.attachMediaElement(video);
+    flvPlayer.load();
+    video.flv = flvPlayer;
+
+    flvPlayer.on(flvjs.Events.ERROR, (errorType: any, errorDetail: any) => {
+      console.error('FLV Error:', errorType, errorDetail);
+      
+      if (errorType === flvjs.ErrorTypes.NETWORK_ERROR) {
+        // 网络错误，尝试重新加载
+        setTimeout(() => {
+          if (video.flv) {
+            video.flv.unload();
+            video.flv.load();
+          }
+        }, 3000);
+      } else if (errorType === flvjs.ErrorTypes.MEDIA_ERROR) {
+        // 媒体错误，销毁并重新创建
+        if (video.flv) {
+          video.flv.destroy();
+          video.flv = null;
+        }
+      }
+    });
+  }
+
   // 播放器初始化
   useEffect(() => {
     const preload = async () => {
@@ -878,18 +952,36 @@ function LivePageClient() {
         type = precheckResult.type;
       }
 
-      // 如果不是 m3u8 类型，设置不支持的类型并返回
-      if (type !== 'm3u8') {
-        setUnsupportedType(type);
-        setIsVideoLoading(false);
-        return;
+      // 根据类型设置目标 URL
+      let targetUrl = '';
+      switch (type) {
+        case 'm3u8':
+          targetUrl = `/api/proxy/m3u8?url=${encodeURIComponent(videoUrl)}&moontv-source=${currentSourceRef.current?.key || ''}`;
+          break;
+        case 'flv':
+          targetUrl = `/api/proxy/flv?url=${encodeURIComponent(videoUrl)}&moontv-source=${currentSourceRef.current?.key || ''}`;
+          break;
+        case 'mp4':
+          targetUrl = `/api/proxy/mp4?url=${encodeURIComponent(videoUrl)}&moontv-source=${currentSourceRef.current?.key || ''}`;
+          break;
+        default:
+          // 不支持的类型
+          setUnsupportedType(type);
+          setIsVideoLoading(false);
+          return;
       }
 
       // 重置不支持的类型
       setUnsupportedType(null);
 
-      const customType = { m3u8: m3u8Loader };
-      const targetUrl = `/api/proxy/m3u8?url=${encodeURIComponent(videoUrl)}&moontv-source=${currentSourceRef.current?.key || ''}`;
+      const customType = {
+        m3u8: m3u8Loader,
+        flv: flvLoader,
+        mp4: (video: HTMLVideoElement, url: string) => {
+          // MP4 格式直接使用原生播放器
+          video.src = url;
+        }
+      };
       try {
         // 创建新的播放器实例
         Artplayer.USE_RAF = true;
@@ -1266,7 +1358,7 @@ function LivePageClient() {
                             当前频道直播流类型：<span className='text-white font-bold'>{unsupportedType.toUpperCase()}</span>
                           </p>
                           <p className='text-sm text-orange-200 mt-2'>
-                            目前仅支持 M3U8 格式的直播流
+                            支持的格式：M3U8、FLV、MP4
                           </p>
                         </div>
                         <p className='text-sm text-gray-300'>
