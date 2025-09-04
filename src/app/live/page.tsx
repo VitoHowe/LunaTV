@@ -898,7 +898,7 @@ function LivePageClient() {
     flvPlayer.load();
     video.flv = flvPlayer;
 
-    flvPlayer.on(flvjs.Events.ERROR, (errorType: any, errorDetail: any) => {
+    flvPlayer.on('error', (errorType: any, errorDetail: any) => {
       console.error('FLV Error:', errorType, errorDetail);
       
       if (errorType === flvjs.ErrorTypes.NETWORK_ERROR) {
