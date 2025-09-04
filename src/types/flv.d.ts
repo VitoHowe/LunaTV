@@ -216,7 +216,7 @@ declare module 'flv.js' {
   }
 
   export interface Player {
-    on<T extends keyof PlayerEvents>(event: T, listener: (errorType: any, errorDetail: any) => void): void;
+    on<T extends string>(event: T, listener: (errorType: any, errorDetail: any) => void): void;
     attachMediaElement(mediaElement: HTMLMediaElement): void;
     load(): void;
     unload(): void;
